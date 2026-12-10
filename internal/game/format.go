@@ -1,6 +1,7 @@
 package game
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"math/big"
@@ -79,18 +80,47 @@ func Bullets(v *big.Int) string {
 	return s
 }
 
-// ParseBullets reads a BULLET amount such as "50", "12.5" or "1,000".
+const (
+	bulletDecimals       = 8
+	maxBulletAmountBytes = 128
+)
+
+// ParseBullets reads a positive decimal amount such as "50", "12.5" or
+// "1,000". The result fits the escrow's uint256 amount fields.
 func ParseBullets(s string) (*big.Int, error) {
-	s = strings.ReplaceAll(strings.TrimSpace(s), ",", "")
-	r, ok := new(big.Rat).SetString(s)
-	if !ok || r.Sign() <= 0 {
-		return nil, fmt.Errorf("%q is not an amount of BULLET", s)
+	if len(s) > maxBulletAmountBytes {
+		return nil, errors.New("BULLET amount is too long")
 	}
-	r.Mul(r, new(big.Rat).SetInt(unit))
-	if !r.IsInt() {
-		return nil, fmt.Errorf("%q has more than 8 decimals", s)
+
+	s = strings.TrimPrefix(strings.TrimSpace(s), "+")
+	whole, fraction, _ := strings.Cut(s, ".")
+	if len(fraction) > bulletDecimals {
+		return nil, errors.New("BULLET amounts use at most 8 decimal places")
 	}
-	return r.Num(), nil
+	groups := strings.Split(whole, ",")
+	if len(groups) > 1 {
+		if len(groups[0]) < 1 || len(groups[0]) > 3 {
+			return nil, errors.New("Use commas between groups of three digits")
+		}
+		for _, group := range groups[1:] {
+			if len(group) != 3 {
+				return nil, errors.New("Use commas between groups of three digits")
+			}
+		}
+	}
+
+	digits := strings.Join(groups, "") + fraction
+	if digits == "" || strings.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+		return nil, errors.New("That is not an amount of BULLET")
+	}
+	amount, ok := new(big.Int).SetString(digits+strings.Repeat("0", bulletDecimals-len(fraction)), 10)
+	if !ok || amount.Sign() <= 0 {
+		return nil, errors.New("Enter a positive amount of BULLET")
+	}
+	if amount.BitLen() > 256 {
+		return nil, errors.New("BULLET amount exceeds the escrow's range")
+	}
+	return amount, nil
 }
 
 // Mention links a name to a Telegram user, which notifies them.

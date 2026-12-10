@@ -342,6 +342,8 @@ func TestJoinRefusals(t *testing.T) {
 	h.expect(`not approved`)
 	h.cmd(house, "join")
 	h.expect(`house does not play`)
+	h.cmd(poor, "join", "1.000000001")
+	h.expect(`at most 8 decimal places`)
 	h.cmd(poor, "join", "1")
 	h.expect(`minimum bet here is 10`)
 	h.cmd(a, "roulette", "6", "10")
@@ -365,6 +367,8 @@ func TestRouletteArguments(t *testing.T) {
 	h.expect(`minimum bet is 0.00001`)
 	h.cmd(a, "roulette", "6", "abc")
 	h.expect(`not an amount`)
+	h.cmd(a, "roulette", "6", "1,00")
+	h.expect(`groups of three digits`)
 }
 
 func TestNewGameRefusedCancels(t *testing.T) {
@@ -431,7 +435,17 @@ func TestAdminAbortsOrphan(t *testing.T) {
 }
 
 func TestBullets(t *testing.T) {
-	for in, want := range map[string]string{"50": "50", "12.5": "12.5", "1000000": "1,000,000", "0.00001": "0.00001", "1,234.5": "1,234.5"} {
+	for in, want := range map[string]string{
+		"50":         "50",
+		"12.5":       "12.5",
+		"1000000":    "1,000,000",
+		"0.00001":    "0.00001",
+		"1,234.5":    "1,234.5",
+		" +12.50 ":   "12.5",
+		".00000001":  "0.00000001",
+		"12.":        "12",
+		"001,234.50": "1,234.5",
+	} {
 		v, err := ParseBullets(in)
 		if err != nil {
 			t.Fatal(err)
@@ -440,12 +454,31 @@ func TestBullets(t *testing.T) {
 			t.Fatalf("%s -> %s, want %s", in, got, want)
 		}
 	}
-	for _, bad := range []string{"0", "-1", "1.123456789", "x"} {
+	for _, bad := range []string{
+		"", ".", "0", "-1", "1.123456789", "x", "1/2", "0x10", "1e2",
+		"1_000", "1,00", "1,,000", ",100", "12,34,567", "1.2,5", "1.000000000",
+	} {
 		if _, err := ParseBullets(bad); err == nil {
 			t.Fatalf("parsed %q", bad)
 		}
 	}
 	if Bullets(big.NewInt(-150_000_000)) != "-1.5" {
 		t.Fatal("negative")
+	}
+}
+
+func TestParseBulletsEscrowRange(t *testing.T) {
+	max := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+	got, err := ParseBullets(Bullets(max))
+	if err != nil || got.Cmp(max) != 0 {
+		t.Fatalf("maximum amount: got %v, error %v", got, err)
+	}
+
+	over := new(big.Int).Add(max, big.NewInt(1))
+	if _, err := ParseBullets(Bullets(over)); err == nil {
+		t.Fatal("accepted the first base-unit amount outside uint256")
+	}
+	if _, err := ParseBullets(strings.Repeat("0", maxBulletAmountBytes) + "1"); err == nil {
+		t.Fatal("accepted an amount above the input length limit")
 	}
 }
